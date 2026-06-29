@@ -2,10 +2,10 @@ appId: xyz.guildpass.mobile
 env:
   MOCK_API_SUCCESS: true
 ---
-# E2E Test: Access Check Success Path
-# Validates: User can perform an access check with successful result
-# Note: Requires mock API to return success response
+# Reset state ensures test runs in isolation
+- runFlow: 06-reset-app-state.yaml
 
+# E2E Test: Access Check Success Path
 - launchApp
 - tapOn:
     id: "onboarding-get-started-button"

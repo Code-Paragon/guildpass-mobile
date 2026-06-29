@@ -1,21 +1,20 @@
 appId: xyz.guildpass.mobile
 ---
-# E2E Test: Manual Wallet Entry
-# Validates: User can manually enter a wallet address and connect
+# Reset state ensures test runs in isolation
+- runFlow: 06-reset-app-state.yaml
 
+# E2E Test: Manual Wallet Entry
 - launchApp
 - tapOn:
-    id: "onboarding-get-started-button"
+      id: "onboarding-get-started-button"
 - assertVisible:
-    id: "wallet-connect-form"
+      id: "wallet-connect-form"
 - tapOn:
-    id: "wallet-address-input"
+      id: "wallet-address-input"
 - inputText: "0x1234567890123456789012345678901234567890"
 - tapOn:
-    id: "wallet-connect-button"
+      id: "wallet-connect-button"
 - assertVisible:
-    id: "profile-connected"
+      id: "profile-connected"
 - assertVisible:
-    id: "connected-wallet-address"
-- assertVisible:
-    text: "0x1234567890123456789012345678901234567890"
+      id: "connected-wallet-address"

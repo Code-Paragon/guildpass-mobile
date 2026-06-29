@@ -2,10 +2,10 @@ appId: xyz.guildpass.mobile
 env:
   MOCK_API_FAILURE: true
 ---
-# E2E Test: Access Check Failure Path
-# Validates: User sees appropriate error when access check fails
-# Note: Requires mock API to return error response
+# Reset state ensures test runs in isolation
+- runFlow: 06-reset-app-state.yaml
 
+# E2E Test: Access Check Failure Path
 - launchApp
 - tapOn:
     id: "onboarding-get-started-button"
@@ -17,11 +17,11 @@ env:
 
 # Navigate to access check
 - tapOn:
-    id: "navigate-access-check-button"
+    id: "navigate-access-button" # Ensure this matches the ID in your code
 - assertVisible:
     id: "access-check-screen"
 
-# Fill in access check form with invalid data
+# Fill in access check form
 - tapOn:
     id: "access-check-guild-id-input"
 - inputText: "invalid_guild"
