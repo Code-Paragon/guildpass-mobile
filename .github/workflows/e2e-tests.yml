@@ -8,172 +8,89 @@ on:
   workflow_dispatch:
 
 jobs:
-  e2e-ios:
-    name: E2E Tests (iOS)
+  # --- BUILD JOBS ---
+  build-ios:
     runs-on: macos-latest
-    timeout-minutes: 45
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "18"
-          cache: "npm"
-
-      - name: Checkout SDK
-        run: |
-          git clone --depth 1 https://github.com/Adamantine-Guild/guildpass-sdk.git "${{ github.workspace }}/../guildpass-sdk"
-
-      - name: Apply SDK patches
-        run: |
-          cd "${{ github.workspace }}/../guildpass-sdk"
-          git apply "${{ github.workspace }}/patches/guildpass-sdk.patch"
-
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "18", cache: "npm" }
       - name: Install dependencies
         run: npm ci
-
-      - name: Install Maestro
+      # Keep your patching logic here
+      - name: Apply SDK patches
         run: |
-          curl -Ls "https://get.maestro.mobile.dev" | bash
-          echo "$HOME/.maestro/bin" >> $GITHUB_PATH
-
-      - name: Setup Expo
-        uses: expo/expo-github-action@v8
-        with:
-          expo-version: latest
-          token: ${{ secrets.EXPO_TOKEN }}
-
-      - name: Build iOS app
+          git clone --depth 1 https://github.com/Adamantine-Guild/guildpass-sdk.git ../guildpass-sdk
+          cd ../guildpass-sdk && git apply "${{ github.workspace }}/patches/guildpass-sdk.patch"
+      - name: Build iOS
         run: |
           npx expo prebuild --platform ios --clean
-          xcodebuild -workspace ios/GuildPass.xcworkspace \
-            -scheme GuildPass \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -derivedDataPath ios/build \
-            -destination 'generic/platform=iOS Simulator'
-
-      - name: Boot iOS Simulator
-        run: |
-          SIMULATOR_NAME="$(
-            xcrun simctl list devices available |
-              awk -F '[()]' '/iPhone/ {print $1; exit}' |
-              sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
-          )"
-          if [ -z "$SIMULATOR_NAME" ]; then
-            echo "No available iPhone simulator found"
-            exit 1
-          fi
-          echo "Booting $SIMULATOR_NAME"
-          xcrun simctl boot "$SIMULATOR_NAME" || true
-          xcrun simctl bootstatus "$SIMULATOR_NAME" -b
-          xcrun simctl list devices
-
-      - name: Install app on simulator
-        run: |
-          xcrun simctl install booted ios/build/Build/Products/Debug-iphonesimulator/GuildPass.app
-
-      - name: Run Maestro E2E tests
-        run: |
-          maestro test .maestro/ --format junit --output test-results
-
-      - name: Upload test results
-        if: always()
+          xcodebuild -workspace ios/GuildPass.xcworkspace -scheme GuildPass -configuration Debug -sdk iphonesimulator -derivedDataPath ios/build
+      - name: Upload iOS App
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-test-results-ios
-          path: test-results/
+          name: ios-app
+          path: ios/build/Build/Products/Debug-iphonesimulator/GuildPass.app
 
-      - name: Upload Maestro recordings
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: maestro-recordings-ios
-          path: ~/.maestro/tests/**/*.mp4
-
-  e2e-android:
-    name: E2E Tests (Android)
+  build-android:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "18"
-          cache: "npm"
-
-      - name: Checkout SDK
-        run: |
-          git clone --depth 1 https://github.com/Adamantine-Guild/guildpass-sdk.git "${{ github.workspace }}/../guildpass-sdk"
-
-      - name: Apply SDK patches
-        run: |
-          cd "${{ github.workspace }}/../guildpass-sdk"
-          git apply "${{ github.workspace }}/patches/guildpass-sdk.patch"
-
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "18", cache: "npm" }
       - name: Install dependencies
         run: npm ci
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Build Android
+        run: |
+          npx expo prebuild --platform android --clean
+          cd android && ./gradlew assembleDebug
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
         with:
-          distribution: "temurin"
-          java-version: "17"
+          name: android-app
+          path: android/app/build/outputs/apk/debug/app-debug.apk
 
+  # --- TEST JOBS (Depend on Build) ---
+  test-ios:
+    needs: build-ios
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-app
+          path: ios/build/Build/Products/Debug-iphonesimulator/GuildPass.app
       - name: Install Maestro
         run: |
           curl -Ls "https://get.maestro.mobile.dev" | bash
           echo "$HOME/.maestro/bin" >> $GITHUB_PATH
-
-      - name: Setup Expo
-        uses: expo/expo-github-action@v8
-        with:
-          expo-version: latest
-          token: ${{ secrets.EXPO_TOKEN }}
-
-      - name: Setup Android Emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 33
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          script: echo "Emulator started"
-
-      - name: Build Android app
+      - name: Boot Simulator & Run Tests
         run: |
-          npx expo prebuild --platform android --clean
-          cd android
-          ./gradlew assembleDebug
+          # Simulator boot logic
+          SIM=$(xcrun simctl list devices available | grep iPhone | head -1 | awk -F '[()]' '{print $2}')
+          xcrun simctl boot "$SIM"
+          xcrun simctl install "$SIM" ios/build/Build/Products/Debug-iphonesimulator/GuildPass.app
+          maestro test .maestro/ --format junit --output test-results
 
-      - name: Run Maestro E2E tests
+  test-android:
+    needs: build-android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-app
+          path: app-debug.apk
+      - name: Install Maestro
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> $GITHUB_PATH
+      - name: Run Tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
           script: |
-            adb install android/app/build/outputs/apk/debug/app-debug.apk
+            adb install app-debug.apk
             maestro test .maestro/ --format junit --output test-results
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e-test-results-android
-          path: test-results/
-
-      - name: Upload Maestro recordings
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: maestro-recordings-android
-          path: ~/.maestro/tests/**/*.mp4
